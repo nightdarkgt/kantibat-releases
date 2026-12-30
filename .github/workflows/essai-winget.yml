@@ -1,0 +1,109 @@
+# Essai de l'installation par winget, sur une machine neuve et jetable. Ne publie rien.
+name: Essai winget
+on:
+  push:
+    branches: [essai-winget]
+permissions:
+  contents: read
+jobs:
+  winget:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Préparer
+        shell: pwsh
+        run: |
+          winget --version
+          winget settings --enable LocalManifestFiles
+          winget source update
+          winget validate --manifest essai\1.0.22
+          "--- code $LASTEXITCODE"
+          "--- ce que trouve le nom seul"
+          winget search Kantibat --accept-source-agreements
+          winget show Kantibat --accept-source-agreements
+          "--- machine vierge (attendu : False False False)"
+          Test-Path "$env:LOCALAPPDATA\Kantibat"
+          Test-Path "$env:APPDATA\Kantibat"
+          Test-Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Kantibat"
+          exit 0
+      - name: Installer la 1.0.22
+        shell: pwsh
+        run: |
+          $t = Get-Date
+          winget install --manifest essai\1.0.22 --accept-package-agreements --accept-source-agreements --disable-interactivity
+          $c = $LASTEXITCODE
+          "--- code $c en $([int]((Get-Date)-$t).TotalSeconds) s"
+          Start-Sleep 15
+          Get-Process | Where-Object { $_.ProcessName -match 'Kantibat|Update|Setup' } | Select-Object ProcessName, Id | Format-Table
+          Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Kantibat" | Format-List DisplayName, DisplayVersion, Publisher, InstallLocation, QuietUninstallString
+          Get-ChildItem "$env:LOCALAPPDATA\Kantibat" | Select-Object Name | Format-Table
+          Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter *antibat* | Select-Object FullName | Format-List
+          $e = Get-ChildItem "$env:LOCALAPPDATA\Kantibat" -Recurse -Filter Kantibat.exe | Select-Object -Last 1
+          Get-AuthenticodeSignature $e.FullName | Format-List Status, @{n='Signataire';e={$_.SignerCertificate.Subject}}
+          winget list Kantibat --accept-source-agreements
+          if ($c -ne 0 -or -not (Test-Path "$env:LOCALAPPDATA\Kantibat\Update.exe")) { exit 1 }
+          exit 0
+      - name: Ouvrir Kantibat et lire le mode de mise à jour
+        shell: pwsh
+        run: |
+          Start-Process "$env:LOCALAPPDATA\Kantibat\Kantibat.exe"
+          Start-Sleep 60
+          Get-Process Kantibat -ErrorAction SilentlyContinue | Select-Object ProcessName, Id, MainWindowTitle | Format-Table
+          Get-ChildItem "$env:APPDATA\Kantibat\journaux" -ErrorAction SilentlyContinue | Select-Object Name, Length | Format-Table
+          Select-String -Path "$env:APPDATA\Kantibat\journaux\kantibat.log" -Pattern "mise-a-jour" -ErrorAction SilentlyContinue | ForEach-Object Line
+          Get-ChildItem "$env:LOCALAPPDATA\Kantibat\*.log" | Select-Object Name | Format-Table
+          Get-Content "$env:LOCALAPPDATA\Kantibat\Squirrel-CheckForUpdate.log" -Tail 12 -ErrorAction SilentlyContinue
+          Get-Process Kantibat -ErrorAction SilentlyContinue | Stop-Process -Force
+          exit 0
+      - name: Désinstaller
+        if: always()
+        shell: pwsh
+        run: |
+          Start-Sleep 5
+          winget uninstall --id "ARP\User\X64\Kantibat" --accept-source-agreements --disable-interactivity
+          "--- code $LASTEXITCODE"
+          Start-Sleep 10
+          "clé présente : $(Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Kantibat')"
+          winget list Kantibat --accept-source-agreements
+          Get-ChildItem "$env:LOCALAPPDATA\Kantibat" -ErrorAction SilentlyContinue | Select-Object Name | Format-Table
+          exit 0
+      - name: La montée d'une version à l'autre
+        if: always()
+        shell: pwsh
+        run: |
+          winget install --manifest essai\1.0.21 --accept-package-agreements --accept-source-agreements --disable-interactivity
+          "--- installation 1.0.21, code $LASTEXITCODE"
+          Start-Sleep 10
+          winget upgrade --manifest essai\1.0.22 --accept-package-agreements --accept-source-agreements --disable-interactivity
+          "--- montée demandée, code $LASTEXITCODE (0x$('{0:X8}' -f $LASTEXITCODE))"
+          Start-Sleep 10
+          (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Kantibat").DisplayVersion
+          exit 0
+  compte-ordinaire:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - name: Installer sans droits d'administrateur
+        shell: pwsh
+        run: |
+          $u = "https://github.com/nightdarkgt/kantibat-releases/releases/download/v1.0.22/Kantibat-Setup.exe"
+          $f = "C:\Users\Public\Kantibat-Setup.exe"
+          Invoke-WebRequest $u -OutFile $f
+          (Get-FileHash $f -Algorithm SHA256).Hash
+          Get-AuthenticodeSignature $f | Format-List Status, @{n='Signataire';e={$_.SignerCertificate.Subject}}
+          $brut = "Aa1!" + [guid]::NewGuid().ToString("N")
+          Write-Output "::add-mask::$brut"
+          $p = ConvertTo-SecureString $brut -AsPlainText -Force
+          New-LocalUser -Name essai -Password $p | Out-Null
+          Add-LocalGroupMember -SID S-1-5-32-545 -Member essai
+          "administrateurs :"; Get-LocalGroupMember -SID S-1-5-32-544 | Select-Object -ExpandProperty Name
+          $id = New-Object pscredential("essai", $p)
+          $x = Start-Process $f -ArgumentList "--silent" -Credential $id -LoadUserProfile -WorkingDirectory "C:\Users\Public" -PassThru
+          $x.WaitForExit(240000) | Out-Null
+          "--- fini : $($x.HasExited), code $($x.ExitCode)"
+          Start-Sleep 20
+          Get-ChildItem "C:\Users\essai\AppData\Local\Kantibat" -ErrorAction SilentlyContinue | Select-Object Name | Format-Table
+          if (-not (Test-Path "C:\Users\essai\AppData\Local\Kantibat\Update.exe")) { exit 1 }
+          exit 0
