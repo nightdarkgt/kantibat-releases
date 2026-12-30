@@ -6,104 +6,84 @@ on:
 permissions:
   contents: read
 jobs:
-  winget:
+  mise-a-jour:
     runs-on: windows-2025
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
-      - name: Préparer
-        shell: pwsh
+      - name: Installer la 1.0.21 par winget, l'ouvrir, attendre la mise à jour
+        shell: powershell
         run: |
-          winget --version
           winget settings --enable LocalManifestFiles
-          winget source update
-          winget validate --manifest essai\1.0.22
+          winget install --manifest essai\1.0.21 --accept-package-agreements --accept-source-agreements --disable-interactivity | Select-Object -Last 3
           "--- code $LASTEXITCODE"
-          "--- ce que trouve le nom seul"
-          winget search Kantibat --accept-source-agreements
-          winget show Kantibat --accept-source-agreements
-          "--- machine vierge (attendu : False False False)"
-          Test-Path "$env:LOCALAPPDATA\Kantibat"
-          Test-Path "$env:APPDATA\Kantibat"
-          Test-Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Kantibat"
-          exit 0
-      - name: Installer la 1.0.22
-        shell: pwsh
-        run: |
-          $t = Get-Date
-          winget install --manifest essai\1.0.22 --accept-package-agreements --accept-source-agreements --disable-interactivity
-          $c = $LASTEXITCODE
-          "--- code $c en $([int]((Get-Date)-$t).TotalSeconds) s"
-          Start-Sleep 15
-          Get-Process | Where-Object { $_.ProcessName -match 'Kantibat|Update|Setup' } | Select-Object ProcessName, Id | Format-Table
-          Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Kantibat" | Format-List DisplayName, DisplayVersion, Publisher, InstallLocation, QuietUninstallString
-          Get-ChildItem "$env:LOCALAPPDATA\Kantibat" | Select-Object Name | Format-Table
-          Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter *antibat* | Select-Object FullName | Format-List
-          $e = Get-ChildItem "$env:LOCALAPPDATA\Kantibat" -Recurse -Filter Kantibat.exe | Select-Object -Last 1
-          Get-AuthenticodeSignature $e.FullName | Format-List Status, @{n='Signataire';e={$_.SignerCertificate.Subject}}
-          winget list Kantibat --accept-source-agreements
-          if ($c -ne 0 -or -not (Test-Path "$env:LOCALAPPDATA\Kantibat\Update.exe")) { exit 1 }
-          exit 0
-      - name: Ouvrir Kantibat et lire le mode de mise à jour
-        shell: pwsh
-        run: |
           Start-Process "$env:LOCALAPPDATA\Kantibat\Kantibat.exe"
-          Start-Sleep 60
-          Get-Process Kantibat -ErrorAction SilentlyContinue | Select-Object ProcessName, Id, MainWindowTitle | Format-Table
-          Get-ChildItem "$env:APPDATA\Kantibat\journaux" -ErrorAction SilentlyContinue | Select-Object Name, Length | Format-Table
-          Select-String -Path "$env:APPDATA\Kantibat\journaux\kantibat.log" -Pattern "mise-a-jour" -ErrorAction SilentlyContinue | ForEach-Object Line
-          Get-ChildItem "$env:LOCALAPPDATA\Kantibat\*.log" | Select-Object Name | Format-Table
-          Get-Content "$env:LOCALAPPDATA\Kantibat\Squirrel-CheckForUpdate.log" -Tail 12 -ErrorAction SilentlyContinue
-          Get-Process Kantibat -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep 30
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
+          function Photo($n) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $i.Save("$env:RUNNER_TEMP\$n.png")
+          }
+          function Elements {
+            $r = [System.Windows.Automation.AutomationElement]::RootElement
+            $c = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, "zzz")
+            foreach ($p in Get-Process Kantibat -ErrorAction SilentlyContinue | Where-Object MainWindowHandle) {
+              $f = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
+              $f.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+            }
+          }
+          Photo "1-conditions"
+          Elements | Out-Null; Start-Sleep 5
+          foreach ($e in Elements) {
+            $t = $e.Current.ControlType.ProgrammaticName
+            if ($t -match 'CheckBox|Button') { "$t | $($e.Current.Name) | actif $($e.Current.IsEnabled)" }
+          }
+          foreach ($e in Elements) { if ($e.Current.ControlType.ProgrammaticName -match 'CheckBox') { $e.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle(); "case cochée" } }
+          Start-Sleep 2
+          foreach ($e in Elements) { if ($e.Current.ControlType.ProgrammaticName -match 'Button' -and $e.Current.Name -match '^(J.accepte|Accepter|I accept|Accept)' -and $e.Current.IsEnabled) { "clic : $($e.Current.Name)"; $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); break } }
+          Start-Sleep 20
+          Photo "2-ouvert"
+          $log = "$env:APPDATA\Kantibat\journaux\kantibat.log"
+          for ($i = 0; $i -lt 24; $i++) { if (Select-String -Path $log -Pattern 'pr.te\.|G.r.e|D.sactiv.e' -ErrorAction SilentlyContinue) { break }; Start-Sleep 20 }
+          Photo "3-apres"
+          "--- journal"
+          Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue | Select-String "mise-a-jour" | ForEach-Object Line
+          "--- versions posées"
+          Get-ChildItem "$env:LOCALAPPDATA\Kantibat" | Select-Object -ExpandProperty Name
           exit 0
-      - name: Désinstaller
+      - uses: actions/upload-artifact@v4
         if: always()
-        shell: pwsh
-        run: |
-          Start-Sleep 5
-          winget uninstall --id "ARP\User\X64\Kantibat" --accept-source-agreements --disable-interactivity
-          "--- code $LASTEXITCODE"
-          Start-Sleep 10
-          "clé présente : $(Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Kantibat')"
-          winget list Kantibat --accept-source-agreements
-          Get-ChildItem "$env:LOCALAPPDATA\Kantibat" -ErrorAction SilentlyContinue | Select-Object Name | Format-Table
-          exit 0
-      - name: La montée d'une version à l'autre
-        if: always()
-        shell: pwsh
-        run: |
-          winget install --manifest essai\1.0.21 --accept-package-agreements --accept-source-agreements --disable-interactivity
-          "--- installation 1.0.21, code $LASTEXITCODE"
-          Start-Sleep 10
-          winget upgrade --manifest essai\1.0.22 --accept-package-agreements --accept-source-agreements --disable-interactivity
-          "--- montée demandée, code $LASTEXITCODE (0x$('{0:X8}' -f $LASTEXITCODE))"
-          Start-Sleep 10
-          (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Kantibat").DisplayVersion
-          exit 0
+        with: { name: photos, path: "${{ runner.temp }}/*.png", retention-days: 3 }
   compte-ordinaire:
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - name: Installer sans droits d'administrateur
         shell: pwsh
         run: |
-          $u = "https://github.com/nightdarkgt/kantibat-releases/releases/download/v1.0.22/Kantibat-Setup.exe"
           $f = "C:\Users\Public\Kantibat-Setup.exe"
-          Invoke-WebRequest $u -OutFile $f
-          (Get-FileHash $f -Algorithm SHA256).Hash
-          Get-AuthenticodeSignature $f | Format-List Status, @{n='Signataire';e={$_.SignerCertificate.Subject}}
+          Invoke-WebRequest "https://github.com/nightdarkgt/kantibat-releases/releases/download/v1.0.22/Kantibat-Setup.exe" -OutFile $f
           $brut = "Aa1!" + [guid]::NewGuid().ToString("N")
           Write-Output "::add-mask::$brut"
-          $p = ConvertTo-SecureString $brut -AsPlainText -Force
-          New-LocalUser -Name essai -Password $p | Out-Null
+          New-LocalUser -Name essai -Password (ConvertTo-SecureString $brut -AsPlainText -Force) | Out-Null
           Add-LocalGroupMember -SID S-1-5-32-545 -Member essai
-          "administrateurs :"; Get-LocalGroupMember -SID S-1-5-32-544 | Select-Object -ExpandProperty Name
-          $id = New-Object pscredential("essai", $p)
-          $x = Start-Process $f -ArgumentList "--silent" -Credential $id -LoadUserProfile -WorkingDirectory "C:\Users\Public" -PassThru
-          $x.WaitForExit(240000) | Out-Null
-          "--- fini : $($x.HasExited), code $($x.ExitCode)"
-          Start-Sleep 20
-          Get-ChildItem "C:\Users\essai\AppData\Local\Kantibat" -ErrorAction SilentlyContinue | Select-Object Name | Format-Table
+          "--- administrateurs :"; Get-LocalGroupMember -SID S-1-5-32-544 | Select-Object -ExpandProperty Name
+          # Le droit « tâche planifiée » de cette machine jetable, pour ouvrir une vraie session du compte.
+          secedit /export /cfg C:\d.inf /areas USER_RIGHTS | Out-Null
+          $sid = (Get-LocalUser essai).SID.Value
+          (Get-Content C:\d.inf) -replace '^(SeBatchLogonRight = .*)$', "`$1,*$sid" | Set-Content C:\d.inf -Encoding Unicode
+          secedit /configure /db C:\d.sdb /cfg C:\d.inf /areas USER_RIGHTS | Out-Null
+          $a = New-ScheduledTaskAction -Execute $f -Argument "--silent" -WorkingDirectory "C:\Users\Public"
+          Register-ScheduledTask -TaskName essai -Action $a -User essai -Password $brut -RunLevel Limited | Out-Null
+          Start-ScheduledTask essai
+          for ($i = 0; $i -lt 24; $i++) { Start-Sleep 10; if ((Get-ScheduledTask essai).State -ne 'Running') { break } }
+          "--- état $((Get-ScheduledTask essai).State), code $((Get-ScheduledTaskInfo essai).LastTaskResult), $($i*10+10) s"
+          Start-Sleep 10
+          Get-ChildItem "C:\Users\essai\AppData\Local\Kantibat", "C:\Users\essai\AppData\Local\SquirrelTemp" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name
+          Get-Content "C:\Users\essai\AppData\Local\SquirrelTemp\*.log" -Tail 25 -ErrorAction SilentlyContinue
+          Get-Process | Where-Object ProcessName -match 'Kantibat|Update' | Select-Object ProcessName, Id, MainWindowTitle | Format-Table
           if (-not (Test-Path "C:\Users\essai\AppData\Local\Kantibat\Update.exe")) { exit 1 }
           exit 0
