@@ -10,6 +10,7 @@ InstallModes:
 - silent
 InstallerSwitches:
   Silent: --silent
+  SilentWithProgress: --silent
 UpgradeBehavior: deny
 RequireExplicitUpgrade: true
 ProductCode: Kantibat

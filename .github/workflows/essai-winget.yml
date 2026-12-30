@@ -1,4 +1,4 @@
-# Essai de l'installation par winget, sur une machine neuve et jetable. Ne publie rien.
+# Essai de la fiche winget sur une machine neuve et jetable. Ne publie rien.
 name: Essai winget
 on:
   push:
@@ -6,67 +6,29 @@ on:
 permissions:
   contents: read
 jobs:
-  mise-a-jour:
+  fiche:
     runs-on: windows-2025
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
-      - name: Installer la 1.0.21 par winget, l'ouvrir, attendre la mise à jour
-        shell: powershell
+      - name: Contrôler la fiche (sortie 0 exigée)
+        shell: pwsh
         run: |
-          $ErrorActionPreference = 'Continue'
+          winget --version
+          winget validate --manifest essai\1.0.22
+          $c = $LASTEXITCODE
+          "--- validate, code $c"
+          exit $c
+      - name: Installer comme un client, sans option
+        shell: pwsh
+        run: |
           winget settings --enable LocalManifestFiles
-          winget install --manifest essai\1.0.21 --accept-package-agreements --accept-source-agreements --disable-interactivity | Select-Object -Last 3
-          "--- code $LASTEXITCODE"
-          Start-Process "$env:LOCALAPPDATA\Kantibat\Kantibat.exe"
-          Start-Sleep 45
-          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
-          function Photo($n) {
-            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-            $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-            [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-            $i.Save("$env:RUNNER_TEMP\$n.png")
-          }
-          function Elements {
-            $r = [System.Windows.Automation.AutomationElement]::RootElement
-            $c = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, "zzz")
-            $ids = (Get-Process Kantibat -ErrorAction SilentlyContinue).Id
-            foreach ($f in $r.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
-              try { if ($ids -contains $f.Current.ProcessId) { $f.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) } } catch { }
-            }
-          }
-          Photo "1-conditions"
-          Elements | Out-Null; Start-Sleep 5
-          foreach ($e in Elements) {
-            $t = $e.Current.ControlType.ProgrammaticName
-            if ($t -match 'CheckBox|Button') { "$t | $($e.Current.Name) | actif $($e.Current.IsEnabled)" }
-          }
-          Add-Type -Namespace W -Name S -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f,int x,int y,int d,int e); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h);'
-          function Coche { Elements | Where-Object { $_.Current.ControlType.ProgrammaticName -match 'CheckBox' } | Select-Object -First 1 }
-          $w = (Get-Process Kantibat | Where-Object MainWindowTitle | Select-Object -First 1).MainWindowHandle
-          [W.S]::SetForegroundWindow($w) | Out-Null
-          $z = [System.Windows.Automation.AutomationElement]::FromHandle($w).Current.BoundingRectangle
-          [W.S]::SetCursorPos([int]($z.X + $z.Width / 2), [int]($z.Y + $z.Height / 2)) | Out-Null
-          # Lire jusqu'au bout, comme une personne : la molette.
-          for ($n = 0; $n -lt 40; $n++) { 1..15 | ForEach-Object { [W.S]::mouse_event(0x0800, 0, 0, -1200, 0); Start-Sleep -Milliseconds 40 }; $c = Coche; if ($c -and $c.Current.IsEnabled) { break } }
-          Photo "1b-lu"
-          "apres lecture : $($c.Current.Name) | actif $($c.Current.IsEnabled)"
-          if (-not $c.Current.IsEnabled) { "ARRET : conditions non lues"; exit 1 }
-          $c.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
-          Start-Sleep 2
-          foreach ($e in Elements) { if ($e.Current.ControlType.ProgrammaticName -match 'Button' -and $e.Current.Name -match '^(J.accepte|I accept)' -and $e.Current.IsEnabled) { "clic : $($e.Current.Name)"; $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); break } }
-          Start-Sleep 20
-          Photo "2-ouvert"
-          $log = "$env:APPDATA\Kantibat\journaux\kantibat.log"
-          for ($i = 0; $i -lt 18; $i++) { if (Select-String -Path $log -Pattern 'pr.te\.|G.r.e|D.sactiv.e' -ErrorAction SilentlyContinue) { break }; Start-Sleep 20 }
-          Photo "3-apres"
-          "--- journal"
-          Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue | Select-String "mise-a-jour" | ForEach-Object Line
-          Get-Content "$env:LOCALAPPDATA\Kantibat\Squirrel-CheckForUpdate.log" -Tail 8 -ErrorAction SilentlyContinue
-          "--- versions posées"
-          Get-ChildItem "$env:LOCALAPPDATA\Kantibat" | Select-Object -ExpandProperty Name
+          winget install --manifest essai\1.0.22 --accept-package-agreements --accept-source-agreements
+          $c = $LASTEXITCODE
+          "--- installation, code $c"
+          Start-Sleep 15
+          "Kantibat lancé tout seul : $([bool](Get-Process Kantibat -ErrorAction SilentlyContinue))"
+          (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Kantibat").DisplayVersion
+          if ($c -ne 0 -or -not (Test-Path "$env:LOCALAPPDATA\Kantibat\Update.exe")) { exit 1 }
           exit 0
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: photos, path: "${{ runner.temp }}/*.png", retention-days: 3 }
