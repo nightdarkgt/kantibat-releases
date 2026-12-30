@@ -11,13 +11,13 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
-      - name: Installer depuis le catalogue de Microsoft, sans option
+      - name: Installer depuis le catalogue de Microsoft, avec la ligne de la page
         shell: pwsh
         run: |
           winget --version
           winget source update
           winget show --id KANTIBAT.Kantibat --exact --accept-source-agreements
-          winget install --id KANTIBAT.Kantibat --exact --accept-package-agreements --accept-source-agreements
+          winget install Kantibat --accept-package-agreements --accept-source-agreements
           $c = $LASTEXITCODE
           "--- installation, code $c"
           Start-Sleep 15
