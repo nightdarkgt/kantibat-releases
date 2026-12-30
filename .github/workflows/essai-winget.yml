@@ -6,31 +6,24 @@ on:
 permissions:
   contents: read
 jobs:
-  fiche:
+  client:
+    # La fiche est en ligne chez Microsoft : la commande que tape un client, rien d'autre.
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false }
-      - name: Contrôler la fiche (seul l'en-tête de schéma, que ce winget ancien ne connaît pas, est admis)
+      - name: Installer depuis le catalogue de Microsoft, sans option
         shell: pwsh
         run: |
           winget --version
-          $t = winget validate --manifest essai\1.0.22
-          $t
-          "--- validate, code $LASTEXITCODE"
-          $reste = $t | Where-Object { $_ -match 'Manifest (Warning|Error)' -and $_ -notmatch 'schema header URL' }
-          if ($reste) { exit 1 }
-          exit 0
-      - name: Installer comme un client, sans option
-        shell: pwsh
-        run: |
-          winget settings --enable LocalManifestFiles
-          winget install --manifest essai\1.0.22 --accept-package-agreements --accept-source-agreements
+          winget source update
+          winget show --id KANTIBAT.Kantibat --exact --accept-source-agreements
+          winget install --id KANTIBAT.Kantibat --exact --accept-package-agreements --accept-source-agreements
           $c = $LASTEXITCODE
           "--- installation, code $c"
           Start-Sleep 15
           "Kantibat lancé tout seul : $([bool](Get-Process Kantibat -ErrorAction SilentlyContinue))"
-          (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Kantibat").DisplayVersion
-          if ($c -ne 0 -or -not (Test-Path "$env:LOCALAPPDATA\Kantibat\Update.exe")) { exit 1 }
+          $v = (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Kantibat").DisplayVersion
+          "Version installée : $v"
+          winget list --id KANTIBAT.Kantibat --exact --accept-source-agreements
+          if ($c -ne 0 -or $v -ne "1.0.22" -or -not (Test-Path "$env:LOCALAPPDATA\Kantibat\Update.exe")) { exit 1 }
           exit 0
