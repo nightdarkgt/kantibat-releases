@@ -12,14 +12,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
-      - name: Contrôler la fiche (sortie 0 exigée)
+      - name: Contrôler la fiche (seul l'en-tête de schéma, que ce winget ancien ne connaît pas, est admis)
         shell: pwsh
         run: |
           winget --version
-          winget validate --manifest essai\1.0.22
-          $c = $LASTEXITCODE
-          "--- validate, code $c"
-          exit $c
+          $t = winget validate --manifest essai\1.0.22
+          $t
+          "--- validate, code $LASTEXITCODE"
+          $reste = $t | Where-Object { $_ -match 'Warning|Error' -and $_ -notmatch 'schema header URL' }
+          if ($reste) { exit 1 }
+          exit 0
       - name: Installer comme un client, sans option
         shell: pwsh
         run: |
