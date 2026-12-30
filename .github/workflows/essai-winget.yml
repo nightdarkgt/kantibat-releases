@@ -42,16 +42,28 @@ jobs:
             $t = $e.Current.ControlType.ProgrammaticName
             if ($t -match 'CheckBox|Button') { "$t | $($e.Current.Name) | actif $($e.Current.IsEnabled)" }
           }
-          foreach ($e in Elements) { if ($e.Current.ControlType.ProgrammaticName -match 'CheckBox') { $e.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle(); "case cochée" } }
+          Add-Type -Namespace W -Name S -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f,int x,int y,int d,int e); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h);'
+          function Coche { Elements | Where-Object { $_.Current.ControlType.ProgrammaticName -match 'CheckBox' } | Select-Object -First 1 }
+          $w = (Get-Process Kantibat | Where-Object MainWindowTitle | Select-Object -First 1).MainWindowHandle
+          [W.S]::SetForegroundWindow($w) | Out-Null
+          $z = [System.Windows.Automation.AutomationElement]::FromHandle($w).Current.BoundingRectangle
+          [W.S]::SetCursorPos([int]($z.X + $z.Width / 2), [int]($z.Y + $z.Height / 2)) | Out-Null
+          # Lire jusqu'au bout, comme une personne : la molette.
+          for ($n = 0; $n -lt 40; $n++) { 1..15 | ForEach-Object { [W.S]::mouse_event(0x0800, 0, 0, -1200, 0); Start-Sleep -Milliseconds 40 }; $c = Coche; if ($c -and $c.Current.IsEnabled) { break } }
+          Photo "1b-lu"
+          "apres lecture : $($c.Current.Name) | actif $($c.Current.IsEnabled)"
+          if (-not $c.Current.IsEnabled) { "ARRET : conditions non lues"; exit 1 }
+          $c.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
           Start-Sleep 2
-          foreach ($e in Elements) { if ($e.Current.ControlType.ProgrammaticName -match 'Button' -and $e.Current.Name -match '^(J.accepte|Accepter|I accept|Accept)' -and $e.Current.IsEnabled) { "clic : $($e.Current.Name)"; $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); break } }
+          foreach ($e in Elements) { if ($e.Current.ControlType.ProgrammaticName -match 'Button' -and $e.Current.Name -match '^(J.accepte|I accept)' -and $e.Current.IsEnabled) { "clic : $($e.Current.Name)"; $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); break } }
           Start-Sleep 20
           Photo "2-ouvert"
           $log = "$env:APPDATA\Kantibat\journaux\kantibat.log"
-          for ($i = 0; $i -lt 24; $i++) { if (Select-String -Path $log -Pattern 'pr.te\.|G.r.e|D.sactiv.e' -ErrorAction SilentlyContinue) { break }; Start-Sleep 20 }
+          for ($i = 0; $i -lt 18; $i++) { if (Select-String -Path $log -Pattern 'pr.te\.|G.r.e|D.sactiv.e' -ErrorAction SilentlyContinue) { break }; Start-Sleep 20 }
           Photo "3-apres"
           "--- journal"
           Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue | Select-String "mise-a-jour" | ForEach-Object Line
+          Get-Content "$env:LOCALAPPDATA\Kantibat\Squirrel-CheckForUpdate.log" -Tail 8 -ErrorAction SilentlyContinue
           "--- versions posées"
           Get-ChildItem "$env:LOCALAPPDATA\Kantibat" | Select-Object -ExpandProperty Name
           exit 0
