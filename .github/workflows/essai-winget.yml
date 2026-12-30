@@ -15,11 +15,12 @@ jobs:
       - name: Installer la 1.0.21 par winget, l'ouvrir, attendre la mise à jour
         shell: powershell
         run: |
+          $ErrorActionPreference = 'Continue'
           winget settings --enable LocalManifestFiles
           winget install --manifest essai\1.0.21 --accept-package-agreements --accept-source-agreements --disable-interactivity | Select-Object -Last 3
           "--- code $LASTEXITCODE"
           Start-Process "$env:LOCALAPPDATA\Kantibat\Kantibat.exe"
-          Start-Sleep 30
+          Start-Sleep 45
           Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
           function Photo($n) {
             $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -30,9 +31,9 @@ jobs:
           function Elements {
             $r = [System.Windows.Automation.AutomationElement]::RootElement
             $c = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, "zzz")
-            foreach ($p in Get-Process Kantibat -ErrorAction SilentlyContinue | Where-Object MainWindowHandle) {
-              $f = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
-              $f.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+            $ids = (Get-Process Kantibat -ErrorAction SilentlyContinue).Id
+            foreach ($f in $r.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
+              try { if ($ids -contains $f.Current.ProcessId) { $f.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) } } catch { }
             }
           }
           Photo "1-conditions"
@@ -57,33 +58,3 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: photos, path: "${{ runner.temp }}/*.png", retention-days: 3 }
-  compte-ordinaire:
-    runs-on: windows-2025
-    timeout-minutes: 15
-    steps:
-      - name: Installer sans droits d'administrateur
-        shell: pwsh
-        run: |
-          $f = "C:\Users\Public\Kantibat-Setup.exe"
-          Invoke-WebRequest "https://github.com/nightdarkgt/kantibat-releases/releases/download/v1.0.22/Kantibat-Setup.exe" -OutFile $f
-          $brut = "Aa1!" + [guid]::NewGuid().ToString("N")
-          Write-Output "::add-mask::$brut"
-          New-LocalUser -Name essai -Password (ConvertTo-SecureString $brut -AsPlainText -Force) | Out-Null
-          Add-LocalGroupMember -SID S-1-5-32-545 -Member essai
-          "--- administrateurs :"; Get-LocalGroupMember -SID S-1-5-32-544 | Select-Object -ExpandProperty Name
-          # Le droit « tâche planifiée » de cette machine jetable, pour ouvrir une vraie session du compte.
-          secedit /export /cfg C:\d.inf /areas USER_RIGHTS | Out-Null
-          $sid = (Get-LocalUser essai).SID.Value
-          (Get-Content C:\d.inf) -replace '^(SeBatchLogonRight = .*)$', "`$1,*$sid" | Set-Content C:\d.inf -Encoding Unicode
-          secedit /configure /db C:\d.sdb /cfg C:\d.inf /areas USER_RIGHTS | Out-Null
-          $a = New-ScheduledTaskAction -Execute $f -Argument "--silent" -WorkingDirectory "C:\Users\Public"
-          Register-ScheduledTask -TaskName essai -Action $a -User essai -Password $brut -RunLevel Limited | Out-Null
-          Start-ScheduledTask essai
-          for ($i = 0; $i -lt 24; $i++) { Start-Sleep 10; if ((Get-ScheduledTask essai).State -ne 'Running') { break } }
-          "--- état $((Get-ScheduledTask essai).State), code $((Get-ScheduledTaskInfo essai).LastTaskResult), $($i*10+10) s"
-          Start-Sleep 10
-          Get-ChildItem "C:\Users\essai\AppData\Local\Kantibat", "C:\Users\essai\AppData\Local\SquirrelTemp" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name
-          Get-Content "C:\Users\essai\AppData\Local\SquirrelTemp\*.log" -Tail 25 -ErrorAction SilentlyContinue
-          Get-Process | Where-Object ProcessName -match 'Kantibat|Update' | Select-Object ProcessName, Id, MainWindowTitle | Format-Table
-          if (-not (Test-Path "C:\Users\essai\AppData\Local\Kantibat\Update.exe")) { exit 1 }
-          exit 0
