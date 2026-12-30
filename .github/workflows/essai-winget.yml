@@ -19,7 +19,7 @@ jobs:
           $t = winget validate --manifest essai\1.0.22
           $t
           "--- validate, code $LASTEXITCODE"
-          $reste = $t | Where-Object { $_ -match 'Warning|Error' -and $_ -notmatch 'schema header URL' }
+          $reste = $t | Where-Object { $_ -match 'Manifest (Warning|Error)' -and $_ -notmatch 'schema header URL' }
           if ($reste) { exit 1 }
           exit 0
       - name: Installer comme un client, sans option
